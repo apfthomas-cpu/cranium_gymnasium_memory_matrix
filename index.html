@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Adaptive Memory Matrix</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
+
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: "Poppins", sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background: url("Background.jpg") no-repeat center center fixed;
+      background-size: cover;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .fade-in { animation: fadeIn 0.4s ease forwards; }
+    .fade-out { animation: fadeOut 0.4s ease forwards; }
+    @keyframes fadeIn { from {opacity:0;transform:translateY(10px);} to {opacity:1;transform:translateY(0);} }
+    @keyframes fadeOut { from {opacity:1;} to {opacity:0;} }
+
+    /* Splash Screen */
+    #splashScreen {
+      position: fixed;
+      inset: 0;
+      background: url("Background.jpg") no-repeat center center fixed;
+      background-size: cover;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 10px;
+      z-index: 9999;
+    }
+
+    .splashBox {
+      background: rgba(255, 255, 255, 0.8);
+      backdrop-filter: blur(10px);
+      padding: 24px 28px;
+      border-radius: 20px;
+      text-align: center;
+      box-shadow: 0 0 22px rgba(0,0,0,0.3);
+      width: 90vw;
+      max-width: 520px;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+    }
+
+    #startBtn {
+      margin-top: 16px;
+      padding: 12px 30px;
+      font-size: 18px;
+      border: none;
+      border-radius: 12px;
+      background: rgba(0,0,0,0.8);
+      color: #fff;
+      cursor: pointer;
+    }
+
+    /* MAIN GAME BOX — dynamic */
+    .container {
+      display: none;
+      width: min(75vw, 650px);
+      height: min(75vh, 650px);
+      background: rgba(255,255,255,0.9);
+      backdrop-filter: blur(10px);
+      border-radius: 20px;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      justify-content: flex-start;
+      align-items: center;
+    }
+
+    #timer { font-size: 22px; color: red; font-weight: 700; }
+    #phaseTitle { font-size: 20px; margin: 0; text-align:center; }
+    #questionText { font-size: 15px; margin: 4px 0 6px 0; text-align:center; max-width:90%; }
+
+    /* grid wrapper */
+    #gridWrapper {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      max-width: 95%;
+      max-height: 95%;
+    }
+
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+      gap: 3px;
+      width: 100%;
+      height: 100%;
+    }
+
+    .cell {
+      aspect-ratio: 1 / 1;
+      max-width: 35px;
+      max-height: 35px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.95);
+      box-shadow: 0 0 3px rgba(0,0,0,0.3);
+      transition: 0.12s;
+    }
+
+    .filled { background: #2d2d2d; }
+    .build { cursor: pointer; }
+    .active { background: #2d2d2d; }
+
+    #submitBtn {
+      margin: 8px auto 0 auto;
+      padding: 10px 26px;
+      font-size: 17px;
+      background: #2d2d2d;
+      color: white;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      opacity: 0.6;
+      pointer-events: none;
+    }
+    #submitBtn.enabled { opacity: 1; pointer-events: auto; }
+
+    #endMessage { text-align:center; font-size:18px; margin-top:14px; display:none; }
+
+  </style>
+</head>
+
+<body>
+
+  <!-- SPLASH SCREEN -->
+  <div id="splashScreen">
+    <div class="splashBox" id="splashBox">
+      <h1>Memory Matrix</h1>
+      <p>You will see a 9×9 pattern for <strong>5 seconds</strong>.</p>
+      <p>Recreate the pattern by clicking the correct squares.</p>
+      <p>You will complete <strong>10 questions</strong>. Difficulty increases only when you score 100%.</p>
+      <button id="startBtn">START</button>
+    </div>
+  </div>
+
+  <!-- MAIN GAME -->
+  <div class="container" id="gameContainer">
+    <div id="timer"></div>
+    <h2 id="phaseTitle"></h2>
+    <p id="questionText"></p>
+
+    <div id="gridWrapper">
+      <div id="grid"></div>
+    </div>
+
+    <button id="submitBtn">Submit</button>
+    <div id="endMessage">You have completed all 10 questions.</div>
+  </div>
+
+<script>
+/* CONSTANTS */
+const MEMORY_TIME = 5;
+const BUILD_TIME = 20;
+const MAX_QUESTIONS = 10;
+
+/* NEW **MUCH EASIER** DIFFICULTY CURVE */
+const TILE_DENSITY = [
+  { min: 1, max: 2 },   // Very Easy
+  { min: 2, max: 3 },   // Easy
+  { min: 3, max: 4 },   // Medium
+  { min: 4, max: 6 },   // Hard
+  { min: 6, max: 8 },   // Extreme
+  { min: 8, max: 12 }   // Impossible (Option A)
+];
+
+let difficulty = 0;
+let questionCount = 0;
+let originalPattern = [];
+let timeLeft = MEMORY_TIME;
+let timerId = null;
+let phase = "memory";
+
+/* ELEMENTS */
+const splashScreen = document.getElementById("splashScreen");
+const splashBox = document.getElementById("splashBox");
+const startBtn = document.getElementById("startBtn");
+const gameContainer = document.getElementById("gameContainer");
+const timerEl = document.getElementById("timer");
+const phaseTitle = document.getElementById("phaseTitle");
+const questionText = document.getElementById("questionText");
+const gridEl = document.getElementById("grid");
+const submitBtn = document.getElementById("submitBtn");
+const endMessage = document.getElementById("endMessage");
+
+/* SPLASH FADE IN */
+setTimeout(() => splashBox.style.opacity = 1, 400);
+
+startBtn.onclick = () => {
+  splashScreen.classList.add("fade-out");
+  setTimeout(() => {
+    splashScreen.style.display = "none";
+    gameContainer.style.display = "flex";
+    gameContainer.classList.add("fade-in");
+    startNewPuzzle();
+  }, 400);
+};
+
+function generatePattern(level) {
+  const { min, max } = TILE_DENSITY[level];
+  const matrix = Array.from({ length: 81 }, () => false);
+
+  const count = Math.floor(Math.random() * (max - min + 1)) + min;
+
+  let filled = 0;
+  while (filled < count) {
+    const i = Math.floor(Math.random() * 81);
+    if (!matrix[i]) {
+      matrix[i] = true;
+      filled++;
+    }
+  }
+  return matrix;
+}
+
+function renderGrid(showPattern) {
+  gridEl.innerHTML = "";
+
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.classList.add("cell");
+
+    if (showPattern && originalPattern[i]) {
+      cell.classList.add("filled");
+    }
+
+    if (!showPattern) {
+      cell.classList.add("build");
+      cell.dataset.index = i;
+      cell.onclick = () => {
+        cell.classList.toggle("active");
+        submitBtn.classList.toggle(
+          "enabled",
+          gridEl.querySelector(".active") !== null
+        );
+      };
+    }
+
+    gridEl.appendChild(cell);
+  }
+}
+
+function startTimer() {
+  clearInterval(timerId);
+  timerId = setInterval(() => {
+    timeLeft--;
+    timerEl.textContent = phase === "memory"
+      ? `Memorise: ${timeLeft}s`
+      : `Time left: ${timeLeft}s`;
+
+    if (timeLeft <= 0) {
+      clearInterval(timerId);
+      if (phase === "memory") startBuildPhase();
+      else evaluateAnswer();
+    }
+  }, 1000);
+}
+
+function startNewPuzzle() {
+  if (questionCount >= MAX_QUESTIONS) return endGame();
+
+  phase = "memory";
+  timeLeft = MEMORY_TIME;
+  submitBtn.style.display = "none";
+
+  phaseTitle.textContent = "Memorise the Pattern";
+  questionText.textContent = `Question ${questionCount + 1} of ${MAX_QUESTIONS}`;
+
+  originalPattern = generatePattern(difficulty);
+  renderGrid(true);
+  startTimer();
+}
+
+function startBuildPhase() {
+  phase = "build";
+  timeLeft = BUILD_TIME;
+
+  phaseTitle.textContent = "Recreate the Pattern";
+  submitBtn.style.display = "block";
+
+  renderGrid(false);
+  startTimer();
+}
+
+submitBtn.onclick = () => {
+  if (!submitBtn.classList.contains("enabled")) return;
+  clearInterval(timerId);
+  evaluateAnswer();
+};
+
+function evaluateAnswer() {
+  const user = Array(81).fill(false);
+
+  document.querySelectorAll(".active").forEach(cell => {
+    user[cell.dataset.index] = true;
+  });
+
+  const perfect = user.every((v, i) => v === originalPattern[i]);
+
+  if (perfect && difficulty < 5) difficulty++;
+
+  questionCount++;
+
+  gameContainer.classList.add("fade-out");
+  setTimeout(() => {
+    gameContainer.classList.remove("fade-out");
+    startNewPuzzle();
+  }, 300);
+}
+
+function endGame() {
+  timerEl.textContent = "";
+  phaseTitle.textContent = "Memory Matrix Complete!";
+  questionText.textContent = "";
+  gridEl.innerHTML = "";
+  submitBtn.style.display = "none";
+  endMessage.style.display = "block";
+}
+
+</script>
+</body>
+</html>
